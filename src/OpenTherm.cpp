@@ -8,7 +8,7 @@ Copyright 2023, Ihor Melnyk
 #include "FunctionalInterrupt.h"
 #endif
 
-OpenTherm::OpenTherm(int inPin, int outPin, bool isSlave) :
+OpenTherm::OpenTherm(int inPin, int outPin, bool isSlave, bool alwaysReceive) :
     status(OpenThermStatus::NOT_INITIALIZED),
     inPin(inPin),
     outPin(outPin),
@@ -149,17 +149,49 @@ bool OpenTherm::sendRequestAsync(unsigned long request)
 
 unsigned long OpenTherm::sendRequest(unsigned long request)
 {
-    if (!sendRequestAsync(request))
-    {
-        return 0;
-    }
+    sendRequestAttempt++;
 
     while (!isReady())
     {
+        if (delayCallback)
+        {
+            delayCallback(150);
+        }
+
         process();
-        yield();
     }
-    return response;
+
+    if (beforeSendRequestCallback)
+    {
+        beforeSendRequestCallback(request, sendRequestAttempt);
+    }
+
+    if (sendRequestAsync(request))
+    {
+        do
+        {
+            if (delayCallback)
+            {
+                delayCallback(150);
+            }
+
+            process();
+        } while (status != OpenThermStatus::READY && status != OpenThermStatus::DELAY);
+    }
+
+    if (afterSendRequestCallback)
+    {
+        afterSendRequestCallback(request, response, responseStatus, sendRequestAttempt);
+    }
+
+    if (responseStatus == OpenThermResponseStatus::SUCCESS || responseStatus == OpenThermResponseStatus::INVALID
+        || sendRequestAttempt >= sendRequestMaxAttempts)
+    {
+        sendRequestAttempt = 0;
+        return response;
+    }
+
+    return sendRequest(request);
 }
 
 bool OpenTherm::sendResponse(unsigned long request)
@@ -576,3 +608,95 @@ unsigned char OpenTherm::getFault()
 {
     return ((sendRequest(buildRequest(OpenThermRequestType::READ, OpenThermMessageID::ASFflags, 0)) >> 8) & 0xff);
 }
+
+// extended requests
+
+OpenTherm* OpenTherm::setDelayCallback(DelayCallback callback)
+{
+    delayCallback = callback;
+    return this;
+}
+
+OpenTherm* OpenTherm::setBeforeSendRequestCallback(BeforeSendRequestCallback callback)
+{
+    beforeSendRequestCallback = callback;
+    return this;
+}
+
+OpenTherm* OpenTherm::setAfterSendRequestCallback(AfterSendRequestCallback callback)
+{
+    afterSendRequestCallback = callback;
+    return this;
+}
+
+bool OpenTherm::sendBoilerReset()
+{
+    unsigned int data = 1;
+    data <<= 8;
+    unsigned long resetResponse = sendRequest(buildRequest(
+        OpenThermMessageType::WRITE_DATA,
+        OpenThermMessageID::RemoteRequest,
+        data
+    ));
+
+    return isValidResponse(resetResponse) && isValidResponseId(resetResponse, OpenThermMessageID::RemoteRequest);
+}
+
+bool OpenTherm::sendServiceReset()
+{
+    unsigned int data = 10;
+    data <<= 8;
+    unsigned long resetResponse = sendRequest(buildRequest(
+        OpenThermMessageType::WRITE_DATA,
+        OpenThermMessageID::RemoteRequest,
+        data
+    ));
+
+    return isValidResponse(resetResponse) && isValidResponseId(resetResponse, OpenThermMessageID::RemoteRequest);
+}
+
+bool OpenTherm::sendWaterFilling()
+{
+    unsigned int data = 2;
+    data <<= 8;
+    unsigned long fillingResponse = sendRequest(buildRequest(
+        OpenThermMessageType::WRITE_DATA,
+        OpenThermMessageID::RemoteRequest,
+        data
+    ));
+
+    return isValidResponse(fillingResponse) && isValidResponseId(fillingResponse, OpenThermMessageID::RemoteRequest);
+}
+
+bool OpenTherm::isCh2Active(unsigned long response)
+{
+    return response & 0x20;
+}
+
+bool OpenTherm::isValidResponseId(unsigned long response, OpenThermMessageID id)
+{
+    uint8_t responseId = (response >> 16) & 0xFF;
+    return static_cast<uint8_t>(id) == responseId;
+}
+
+uint8_t OpenTherm::getResponseMessageTypeId(unsigned long response)
+{
+    return (response << 1) >> 29;
+}
+
+const char* OpenTherm::getResponseMessageTypeString(unsigned long response)
+{
+    uint8_t msgType = getResponseMessageTypeId(response);
+
+    switch (msgType)
+    {
+    case static_cast<uint8_t>(OpenThermMessageType::READ_ACK):
+    case static_cast<uint8_t>(OpenThermMessageType::WRITE_ACK):
+    case static_cast<uint8_t>(OpenThermMessageType::DATA_INVALID):
+    case static_cast<uint8_t>(OpenThermMessageType::UNKNOWN_DATA_ID):
+        return messageTypeToString(static_cast<OpenThermMessageType>(msgType));
+    default:
+        return "UNKNOWN";
+    }
+}
+

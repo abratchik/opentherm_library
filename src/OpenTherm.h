@@ -163,9 +163,16 @@ enum class OpenThermStatus : byte
 class OpenTherm
 {
 public:
-    OpenTherm(int inPin = 4, int outPin = 5, bool isSlave = false);
+
+    typedef std::function<void(unsigned int)> DelayCallback;
+    typedef std::function<void(unsigned long, uint8_t)> BeforeSendRequestCallback;
+    typedef std::function<void(unsigned long, unsigned long, OpenThermResponseStatus, uint8_t)> AfterSendRequestCallback;
+
+    OpenTherm(int inPin = 4, int outPin = 5, bool isSlave = false, bool alwaysReceive = false);
     ~OpenTherm();
+
     volatile OpenThermStatus status;
+
     void begin(void (*handleInterruptCallback)(void));
     void begin(void (*handleInterruptCallback)(void), void (*processResponseCallback)(unsigned long, OpenThermResponseStatus));
 #if !defined(__AVR__)
@@ -226,6 +233,24 @@ public:
     float getPressure();
     unsigned char getFault();
 
+    // Extended requests
+    OpenTherm* setDelayCallback(DelayCallback callback = nullptr);
+    OpenTherm* setBeforeSendRequestCallback(BeforeSendRequestCallback callback = nullptr);
+    OpenTherm* setAfterSendRequestCallback(AfterSendRequestCallback callback = nullptr);
+    bool sendBoilerReset();
+    bool sendServiceReset();
+    bool sendWaterFilling();
+    static bool isCh2Active(unsigned long response);
+    static bool isValidResponseId(unsigned long response, OpenThermMessageID id);
+    static uint8_t getResponseMessageTypeId(unsigned long response);
+    static const char* getResponseMessageTypeString(unsigned long response);
+
+    // converters
+    template <class T>
+    static unsigned int toFloat(const T val) { return (unsigned int)(val * 256); };
+    
+    static short getInt(const unsigned long response) { return response & 0xffff; };
+
 private:
     const int inPin;
     const int outPin;
@@ -247,6 +272,12 @@ private:
 #if !defined(__AVR__)
     std::function<void(unsigned long, OpenThermResponseStatus)> processResponseFunction;
 #endif
+
+    const uint8_t sendRequestMaxAttempts = 5;
+    uint8_t sendRequestAttempt = 0;
+    DelayCallback delayCallback;
+    BeforeSendRequestCallback beforeSendRequestCallback;
+    AfterSendRequestCallback afterSendRequestCallback;
 };
 
 #ifndef ICACHE_RAM_ATTR

@@ -6,7 +6,7 @@ http://ihormelnyk.com
 */
 
 #include <Arduino.h>
-#include <OpenTherm.h>
+#include "OpenTherm.h"
 
 const int mInPin = 2;  // for Arduino, 4 for ESP8266 (D2), 21 for ESP32
 const int mOutPin = 4; // for Arduino, 5 for ESP8266 (D1), 22 for ESP32
